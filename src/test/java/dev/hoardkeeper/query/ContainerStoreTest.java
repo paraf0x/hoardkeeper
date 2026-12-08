@@ -149,4 +149,45 @@ class ContainerStoreTest {
         Map<String, Long> m = s.near(OW, 0, 64, 0, 10).get(0).items();
         assertThrows(UnsupportedOperationException.class, () -> m.put("x", 1L));
     }
+
+    @Test
+    void inReturnsContainersInsideTheBoxOnly() {
+        ContainerStore s = new ContainerStore();
+        s.put(OW, row(1, 64, 1, "chest", null, item("minecraft:dirt", 1)), 1);
+        s.put(OW, row(5, 64, 5, "chest", null, item("minecraft:dirt", 1)), 1);
+        s.put(OW, row(9, 64, 9, "chest", null, item("minecraft:dirt", 1)), 1);
+        List<ContainerStore.Entry> hit = s.in(OW, 1, 60, 1, 5, 70, 5, null);
+        assertEquals(List.of(1, 5), hit.stream().map(ContainerStore.Entry::x).toList());
+    }
+
+    @Test
+    void listenersHearNewChangedAndRemovedButNotIdenticalWrites() {
+        ContainerStore s = new ContainerStore();
+        List<String> log = new ArrayList<>();
+        s.addListener((dim, e, removed) -> log.add((removed ? "removed " : "changed ") + e.x()));
+        s.put(OW, row(1, 64, 1, "chest", null, item("minecraft:dirt", 1)), 1);
+        s.put(OW, row(1, 64, 1, "chest", null, item("minecraft:dirt", 1)), 2);   // same contents
+        s.put(OW, row(1, 64, 1, "chest", null, item("minecraft:dirt", 2)), 3);
+        s.remove(OW, 1, 64, 1);
+        s.remove(OW, 1, 64, 1);
+        assertEquals(List.of("changed 1", "changed 1", "removed 1"), log);
+    }
+
+    @Test
+    void validatorRemovalFiresRemoved() {
+        ContainerStore s = new ContainerStore();
+        List<Boolean> log = new ArrayList<>();
+        s.put(OW, row(1, 64, 1, "chest", null, item("minecraft:dirt", 1)), 1);
+        s.addListener((dim, e, removed) -> log.add(removed));
+        s.nearValidated(OW, 0, 64, 0, 10, (x, y, z) -> ContainerStore.Block.GONE);
+        assertEquals(List.of(true), log);
+    }
+
+    @Test
+    void aBrokenListenerDoesNotStopTheStore() {
+        ContainerStore s = new ContainerStore();
+        s.addListener((dim, e, removed) -> { throw new IllegalStateException("x"); });
+        s.put(OW, row(1, 64, 1, "chest", null, item("minecraft:dirt", 1)), 1);
+        assertEquals(1, s.near(OW, 0, 64, 0, 10).size());
+    }
 }

@@ -4,6 +4,7 @@ import dev.hoardkeeper.query.LiveContainers;
 import net.minecraft.core.BlockPos;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Read-only question to the container cache: what is in the chests, barrels and shulker boxes near
@@ -35,5 +36,37 @@ public final class HoardQuery {
      */
     public static List<HoardContainer> containersNear(String dimension, BlockPos center, int radius) {
         return LiveContainers.get().containersNear(dimension, center, radius);
+    }
+
+    /**
+     * Containers whose block lies inside {@code box} (inclusive), ordered by x, y, z. Same sources and
+     * same dropping of vanished blocks as {@link #containersNear}.
+     */
+    public static List<HoardContainer> containersIn(String dimension, net.minecraft.world.level.levelgen.structure.BoundingBox box) {
+        return LiveContainers.get().containersIn(dimension, box);
+    }
+
+    /** {@link #containersIn(String, net.minecraft.world.level.levelgen.structure.BoundingBox)} for an AABB: blocks whose cell overlaps it. */
+    public static List<HoardContainer> containersIn(String dimension, net.minecraft.world.phys.AABB box) {
+        if (box == null) {
+            return List.of();
+        }
+        return containersIn(dimension, new net.minecraft.world.level.levelgen.structure.BoundingBox(
+                (int) Math.floor(box.minX), (int) Math.floor(box.minY), (int) Math.floor(box.minZ),
+                (int) Math.ceil(box.maxX) - 1, (int) Math.ceil(box.maxY) - 1, (int) Math.ceil(box.maxZ) - 1));
+    }
+
+    /**
+     * Registers {@code listener}, called when a cached container is new, its contents or kind change, or it
+     * is dropped (broken block, or a chunk check that found no container). Called on the thread that made
+     * the change, in practice the client thread; keep it short. An exception in a listener is swallowed.
+     * Nothing fires for the clear on disconnect.
+     */
+    public static void addChangeListener(Consumer<HoardChange> listener) {
+        LiveContainers.get().addChangeListener(listener);
+    }
+
+    public static void removeChangeListener(Consumer<HoardChange> listener) {
+        LiveContainers.get().removeChangeListener(listener);
     }
 }

@@ -36,7 +36,33 @@ public final class ContainerStore {
                         long scannedAtMillis) {
     }
 
+    /** Told when a container's cached contents change or the container is forgotten. */
+    @FunctionalInterface
+    public interface Listener {
+        /** {@code removed}: the entry is gone from the store; otherwise it is new or its contents differ. */
+        void changed(String dimension, Entry entry, boolean removed);
+    }
+
     private final Map<String, Map<Long, Entry>> byDimension = new ConcurrentHashMap<>();
+    private final java.util.List<Listener> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public void addListener(Listener l) {
+        listeners.add(l);
+    }
+
+    public void removeListener(Listener l) {
+        listeners.remove(l);
+    }
+
+    private void fire(String dimension, Entry e, boolean removed) {
+        for (Listener l : listeners) {
+            try {
+                l.changed(dimension, e, removed);
+            } catch (RuntimeException ex) {
+                // a broken listener must not stop the cache
+            }
+        }
+    }
 
     /** Stores {@code row}, replacing whatever was at its position. {@code atMillis} is the scan time. */
     public void put(String dimension, ScannedContainer row, long atMillis) {
@@ -48,9 +74,12 @@ public final class ContainerStore {
                 SessionSnapshotCodec.isPos(row.secondaryPos) ? row.secondaryPos.clone() : null,
                 row.kind, Map.copyOf(totals), atMillis);
         Map<Long, Entry> map = byDimension.computeIfAbsent(dimension, d -> new ConcurrentHashMap<>());
-        map.put(key(entry.x, entry.y, entry.z), entry);
+        Entry before = map.put(key(entry.x, entry.y, entry.z), entry);
         if (entry.secondary != null) {
             map.put(key(entry.secondary[0], entry.secondary[1], entry.secondary[2]), entry);
+        }
+        if (before == null || !before.items().equals(entry.items()) || !java.util.Objects.equals(before.kind(), entry.kind())) {
+            fire(dimension, entry, false);
         }
     }
 
@@ -66,6 +95,28 @@ public final class ContainerStore {
         if (existing == null || existing.scannedAtMillis() < millis) {
             put(dimension, row, millis);
         }
+    }
+
+    /** Containers whose block lies in the inclusive box, ordered by position. */
+    public List<Entry> in(String dimension, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, BlockCheck check) {
+        Map<Long, Entry> map = byDimension.get(dimension);
+        if (map == null) {
+            return List.of();
+        }
+        Set<Entry> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Entry> hits = new ArrayList<>();
+        for (Entry e : map.values()) {
+            if (!seen.add(e) || e.x < minX || e.x > maxX || e.y < minY || e.y > maxY || e.z < minZ || e.z > maxZ) {
+                continue;
+            }
+            if (check != null && check.at(e.x, e.y, e.z) == Block.GONE) {
+                remove(dimension, e.x, e.y, e.z);
+                continue;
+            }
+            hits.add(e);
+        }
+        hits.sort(Comparator.comparingInt(Entry::x).thenComparingInt(Entry::y).thenComparingInt(Entry::z));
+        return List.copyOf(hits);
     }
 
     /** Containers within {@code radius} blocks (Euclidean) of the centre, nearest first. */
@@ -117,6 +168,7 @@ public final class ContainerStore {
         if (e.secondary != null) {
             map.remove(key(e.secondary[0], e.secondary[1], e.secondary[2]));
         }
+        fire(dimension, e, true);
     }
 
     public void clear() {
