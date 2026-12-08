@@ -8,6 +8,7 @@ import dev.hoardkeeper.measured.MeasuredMapFiles;
 import dev.hoardkeeper.measured.MeasuredMapProjector;
 import dev.hoardkeeper.measured.MeasuredMapStore;
 import dev.hoardkeeper.model.ScannedContainer;
+import dev.hoardkeeper.query.LiveContainers;
 import dev.hoardkeeper.realm.RealmKey;
 import dev.hoardkeeper.scan.ContainerCandidate;
 import dev.hoardkeeper.scan.ContainerDiscovery;
@@ -120,7 +121,7 @@ public final class PassiveObserver {
     }
 
     /** A screen that is expected to become an observation when it goes away. */
-    private record Pending(Screen screen, int[] pos, String menuTypeId) {
+    private record Pending(Screen screen, int[] pos, String menuTypeId, int openedTick) {
     }
 
     // ---- Client thread only. ----
@@ -305,6 +306,60 @@ public final class PassiveObserver {
         tick++;
         opens.expire(tick);
         migrateOnArrival(mc);
+        refreshOpenContainer(mc);
+    }
+
+    /** Ticks after opening before the menu's slots are trusted: the content packet has to arrive first. */
+    private static final int LIVE_SETTLE_TICKS = 10;
+    /** The query cache follows the open screen at this interval (4 refreshes a second). */
+    private static final int LIVE_EVERY_TICKS = 5;
+
+    /**
+     * Keeps the query cache ({@code HoardQuery}) in step with the container the player has open, so
+     * an item taken out is gone from the answer before the screen closes. Memory only: the log and
+     * the measured map still get their row when the screen closes.
+     */
+    private void refreshOpenContainer(Minecraft mc) {
+        Pending open = pending;
+        if (open == null || mc.gui.screen() != open.screen() || tick % LIVE_EVERY_TICKS != 0
+                || tick - open.openedTick() < LIVE_SETTLE_TICKS
+                || !(open.screen() instanceof AbstractContainerScreen<?> container)) {
+            return;
+        }
+        try {
+            cacheForQuery(mc, open.pos(), container.getMenu().getItems(), open.menuTypeId(),
+                    container.getTitle().getString());
+        } catch (RuntimeException e) {
+            HoardkeeperMod.LOGGER.debug("Could not refresh the query cache for {}", describe(open.pos()), e);
+        }
+    }
+
+    /**
+     * Files what the player sees into {@code HoardQuery}'s cache. Looser than the log: a container
+     * outside every scanned area, or one no scan registered (a shulker box set down for one build),
+     * is still something the player has seen the inside of. Still refuses a menu that does not fit
+     * the block, so a desync cannot invent contents.
+     */
+    private void cacheForQuery(Minecraft mc, int[] at, List<ItemStack> items, String menuTypeId, String title) {
+        HoardkeeperConfig config = HoardkeeperMod.config();
+        ClientLevel level = mc.level;
+        if (!config.passiveObserve || level == null || mc.getConnection() == null) {
+            return;
+        }
+        ContainerCandidate candidate = new ContainerDiscovery(config).candidateAt(level, new BlockPos(at[0], at[1], at[2]));
+        if (candidate == null) {
+            return;
+        }
+        int slotCount = MenuSlotCounts.resolve(items.size());
+        ObservationGate.Decision decision = ObservationGate.decide(candidate.kind,
+                MenuSlotCounts.expectedFor(menuTypeId), slotCount, true, true, true, true);
+        if (!decision.allowed()) {
+            return;
+        }
+        String dimension = level.dimension().identifier().toString();
+        ScannedContainer row = new ContainerCapture(config).capture(items, slotCount,
+                filedAs(candidate, decision.resolvedKind()), dimension, menuTypeId, title);
+        LiveContainers.get().record(row, dimension);
     }
 
     /**
@@ -423,7 +478,7 @@ public final class PassiveObserver {
         if (pos == null || container.getMenu().containerId == 0) {
             return;
         }
-        pending = new Pending(screen, pos, menuType);
+        pending = new Pending(screen, pos, menuType, tick);
         ScreenEvents.remove(screen).register(closing -> onScreenRemoved(mc, closing));
     }
 
@@ -497,6 +552,7 @@ public final class PassiveObserver {
         areasDimension = null;
         areasRealm = null;
         areasCheckedMillis = 0;
+        LiveContainers.get().clear();
         // The next server's measured map is a different file; nothing parsed here is worth keeping.
         registeredIndex.forget();
         registered = null;
@@ -586,6 +642,7 @@ public final class PassiveObserver {
             HoardkeeperMod.LOGGER.debug("Not observing {}: the client is disconnecting", describe(at));
             return;
         }
+        cacheForQuery(mc, at, items, menuTypeId, title);
 
         Log log = currentLog(mc);
         if (log == null) {

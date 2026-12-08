@@ -1,0 +1,136 @@
+package dev.hoardkeeper.query;
+
+import dev.hoardkeeper.capture.Totals;
+import dev.hoardkeeper.model.ScannedContainer;
+import dev.hoardkeeper.store.SessionSnapshotCodec;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The in-memory answer to "which containers do I know about near here". One entry per container,
+ * keyed per dimension by block position; a double chest answers from both halves with one entry.
+ *
+ * <p>Pure: no Minecraft import. {@link LiveContainers} feeds it from opened screens and the measured
+ * map and supplies the block check. Safe to read from one thread while another feeds it.
+ */
+public final class ContainerStore {
+
+    /** What the world says about a block the store remembers as a container. */
+    public enum Block { CONTAINER, GONE, UNKNOWN }
+
+    /** Asks the world about a position. {@code UNKNOWN} means the chunk is not loaded. */
+    @FunctionalInterface
+    public interface BlockCheck {
+        Block at(int x, int y, int z);
+    }
+
+    /** One remembered container. {@code items} counts nested shulker contents and is read-only. */
+    public record Entry(int x, int y, int z, int[] secondary, String kind, Map<String, Long> items,
+                        long scannedAtMillis) {
+    }
+
+    private final Map<String, Map<Long, Entry>> byDimension = new ConcurrentHashMap<>();
+
+    /** Stores {@code row}, replacing whatever was at its position. {@code atMillis} is the scan time. */
+    public void put(String dimension, ScannedContainer row, long atMillis) {
+        if (dimension == null || row == null || !SessionSnapshotCodec.isPos(row.pos)) {
+            return;
+        }
+        Map<String, Long> totals = row.totals != null ? row.totals : Totals.of(row.items);
+        Entry entry = new Entry(row.pos[0], row.pos[1], row.pos[2],
+                SessionSnapshotCodec.isPos(row.secondaryPos) ? row.secondaryPos.clone() : null,
+                row.kind, Map.copyOf(totals), atMillis);
+        Map<Long, Entry> map = byDimension.computeIfAbsent(dimension, d -> new ConcurrentHashMap<>());
+        map.put(key(entry.x, entry.y, entry.z), entry);
+        if (entry.secondary != null) {
+            map.put(key(entry.secondary[0], entry.secondary[1], entry.secondary[2]), entry);
+        }
+    }
+
+    /** Stores {@code row} unless the store already holds a newer entry at that position. */
+    public void putIfNewer(String dimension, ScannedContainer row) {
+        if (dimension == null || row == null || !SessionSnapshotCodec.isPos(row.pos)) {
+            return;
+        }
+        Instant when = SessionSnapshotCodec.parseInstant(row.scannedAt);
+        long millis = when == null ? 0 : when.toEpochMilli();
+        Map<Long, Entry> map = byDimension.get(dimension);
+        Entry existing = map == null ? null : map.get(key(row.pos[0], row.pos[1], row.pos[2]));
+        if (existing == null || existing.scannedAtMillis() < millis) {
+            put(dimension, row, millis);
+        }
+    }
+
+    /** Containers within {@code radius} blocks (Euclidean) of the centre, nearest first. */
+    public List<Entry> near(String dimension, int cx, int cy, int cz, int radius) {
+        return nearValidated(dimension, cx, cy, cz, radius, null);
+    }
+
+    /**
+     * Like {@link #near}, but asks {@code check} about every hit first and forgets the ones whose
+     * block is {@link Block#GONE}. {@code null} skips the check.
+     */
+    public List<Entry> nearValidated(String dimension, int cx, int cy, int cz, int radius, BlockCheck check) {
+        Map<Long, Entry> map = byDimension.get(dimension);
+        if (map == null || radius < 0) {
+            return List.of();
+        }
+        long r2 = (long) radius * radius;
+        Set<Entry> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Entry> hits = new ArrayList<>();
+        for (Entry e : map.values()) {
+            if (!seen.add(e)) {
+                continue;
+            }
+            if (dist2(e, cx, cy, cz) > r2) {
+                continue;
+            }
+            if (check != null && check.at(e.x, e.y, e.z) == Block.GONE) {
+                remove(dimension, e.x, e.y, e.z);
+                continue;
+            }
+            hits.add(e);
+        }
+        hits.sort(Comparator.comparingLong((Entry e) -> dist2(e, cx, cy, cz))
+                .thenComparingInt(Entry::x).thenComparingInt(Entry::y).thenComparingInt(Entry::z));
+        return List.copyOf(hits);
+    }
+
+    /** Forgets the container that owns the block at this position (either half of a double chest). */
+    public void remove(String dimension, int x, int y, int z) {
+        Map<Long, Entry> map = byDimension.get(dimension);
+        if (map == null) {
+            return;
+        }
+        Entry e = map.remove(key(x, y, z));
+        if (e == null) {
+            return;
+        }
+        map.remove(key(e.x, e.y, e.z));
+        if (e.secondary != null) {
+            map.remove(key(e.secondary[0], e.secondary[1], e.secondary[2]));
+        }
+    }
+
+    public void clear() {
+        byDimension.clear();
+    }
+
+    private static long dist2(Entry e, int cx, int cy, int cz) {
+        long dx = e.x - cx;
+        long dy = e.y - cy;
+        long dz = e.z - cz;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static long key(int x, int y, int z) {
+        return ((long) x & 0x3FFFFFFL) << 38 | ((long) y & 0xFFFL) | ((long) z & 0x3FFFFFFL) << 12;
+    }
+}
