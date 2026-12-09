@@ -8,6 +8,7 @@ import dev.hoardkeeper.gametest.scenario.HarnessFailScenario;
 import dev.hoardkeeper.gametest.scenario.MeasuredScenario;
 import dev.hoardkeeper.gametest.scenario.NudgeScenario;
 import dev.hoardkeeper.gametest.scenario.PassiveScenario;
+import dev.hoardkeeper.gametest.scenario.PersistScenario;
 import dev.hoardkeeper.gametest.scenario.PeekScenario;
 import dev.hoardkeeper.gametest.scenario.ResumeScenario;
 import dev.hoardkeeper.gametest.scenario.RetryScenario;
@@ -49,6 +50,7 @@ public final class GameTestEntry implements FabricClientGameTest {
             new PeekScenario(),
             new NudgeScenario(),
             new AllowScenario(),
+            new PersistScenario(),
             // Last, while it is new: in a chained run a hang here costs no other scenario.
             new DepositScenario());
 

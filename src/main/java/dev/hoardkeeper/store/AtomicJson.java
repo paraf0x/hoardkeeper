@@ -38,13 +38,18 @@ public final class AtomicJson {
      * filesystem error, anything else — is caught, logged at WARN, and reported as {@code false}.
      */
     public static boolean write(Path file, Object dto) {
+        return writeText(file, GSON.toJson(dto));
+    }
+
+    /** {@link #write} for text that is already JSON. Same guarantees. */
+    public static boolean writeText(Path file, String json) {
         Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
         try {
             Path parent = file.getParent();
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            Files.writeString(tmp, GSON.toJson(dto));
+            Files.writeString(tmp, json);
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             return true;
         } catch (Exception e) {

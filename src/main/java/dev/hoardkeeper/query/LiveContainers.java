@@ -7,6 +7,10 @@ import dev.hoardkeeper.measured.MeasuredMapFiles;
 import dev.hoardkeeper.measured.MeasuredMapProjector;
 import dev.hoardkeeper.measured.MeasuredMapStore;
 import dev.hoardkeeper.model.ScannedContainer;
+import dev.hoardkeeper.realm.RealmKey;
+import dev.hoardkeeper.scan.ScanController;
+import dev.hoardkeeper.store.ScanStorage;
+import net.fabricmc.loader.api.FabricLoader;
 import dev.hoardkeeper.scan.ContainerCandidate;
 import dev.hoardkeeper.scan.ContainerDiscovery;
 import net.minecraft.client.Minecraft;
@@ -37,7 +41,13 @@ public final class LiveContainers {
         return INSTANCE;
     }
 
+    /** A change reaches the file this long after it happens; more changes in that time share the write. */
+    static final long WRITE_DEBOUNCE_MILLIS = 3_000;
+
     private final ContainerStore store = new ContainerStore();
+    private final ContainerCacheWriter writer = new ContainerCacheWriter(WRITE_DEBOUNCE_MILLIS);
+    /** The file the store is bound to (server, realm), or null before a level exists. */
+    private Path boundFile;
 
     private CompletableFuture<List<ScannedContainer>> seeding;
     private String seedingDimension;
@@ -47,6 +57,67 @@ public final class LiveContainers {
     private long lastSeedCheck;
 
     private LiveContainers() {
+        // Every change the cache reports (new, different, forgotten) schedules a write. A refresh
+        // that only moves the time is scheduled in record().
+        store.addListener((dim, e, removed) -> writer.markDirty());
+    }
+
+    /**
+     * Binds the cache to this connection's file and loads what an earlier session left there. Runs
+     * on the join and again every tick (a path compare), because the realm key can arrive after
+     * the join event and a proxy switch changes it mid-connection. A change of file flushes the old
+     * one first. Client thread.
+     */
+    public void tick(Minecraft mc) {
+        HoardkeeperConfig config = HoardkeeperMod.config();
+        Path file = config.persistContainerCache ? fileFor(mc) : null;
+        if (java.util.Objects.equals(file, boundFile)) {
+            return;
+        }
+        if (boundFile != null) {
+            writer.flush();
+            writer.unbind();
+            store.clear();
+        }
+        boundFile = file;
+        if (file == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (ContainerStore.Stored s : ContainerCacheFile.read(file, now,
+                config.containerCacheMaxAgeDays * 86_400_000L, config.containerCacheMaxEntries)) {
+            store.restore(s.dimension(), s.entry());
+        }
+        writer.bind(file, this::snapshotForDisk);
+    }
+
+    private static Path fileFor(Minecraft mc) {
+        if (mc == null || mc.level == null || mc.player == null) {
+            return null;
+        }
+        // No realm yet means no login packet yet. An invented realm would file this world's containers
+        // under another's name, so the cache stays memory-only until the key arrives (see RealmKey).
+        String realm = RealmKey.get().current();
+        if (realm == null) {
+            return null;
+        }
+        return ContainerCacheFile.path(FabricLoader.getInstance().getGameDir(),
+                ScanStorage.slug(ScanController.serverAddress(mc)), ScanStorage.slug(realm));
+    }
+
+    /** Runs on the writer thread. {@code null} skips the write while persistence is switched off. */
+    private List<ContainerStore.Stored> snapshotForDisk() {
+        HoardkeeperConfig config = HoardkeeperMod.config();
+        if (!config.persistContainerCache) {
+            return null;
+        }
+        return ContainerCacheFile.prune(store.snapshot(), System.currentTimeMillis(),
+                config.containerCacheMaxAgeDays * 86_400_000L, config.containerCacheMaxEntries);
+    }
+
+    /** The client is closing: what is queued goes to disk now. */
+    public void shutdown() {
+        writer.flush();
     }
 
     private final java.util.Map<java.util.function.Consumer<dev.hoardkeeper.api.HoardChange>, ContainerStore.Listener> bridges =
@@ -74,9 +145,14 @@ public final class LiveContainers {
     /** A container's contents as the player sees them right now (open screen or just closed). */
     public void record(ScannedContainer row, String dimension) {
         store.put(dimension, row, System.currentTimeMillis());
+        writer.markDirty();
     }
 
+    /** The connection ended: write what is cached, then forget it. Nothing fires for the clear. */
     public void clear() {
+        writer.flush();
+        writer.unbind();
+        boundFile = null;
         store.clear();
         seeding = null;
         seedingDimension = null;

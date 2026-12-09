@@ -7,6 +7,7 @@ import dev.hoardkeeper.deposit.DepositService;
 import dev.hoardkeeper.hud.ScanHudRenderer;
 import dev.hoardkeeper.measured.MeasuredMapStore;
 import dev.hoardkeeper.observe.PassiveObserver;
+import dev.hoardkeeper.query.LiveContainers;
 import dev.hoardkeeper.realm.RealmKey;
 import dev.hoardkeeper.scan.InteractionSender;
 import dev.hoardkeeper.scan.ScanController;
@@ -74,6 +75,8 @@ final class GameTestReset {
             // ScanController.onDisconnect) never gets to project at all -- so nothing above already
             // guarantees this queue is empty.
             MeasuredMapStore.awaitPendingWritesForTests();
+            // The container cache writes on its own thread too; clear() writes it out and unbinds it.
+            LiveContainers.get().clear();
 
             wipeSharedDirectory();
         });

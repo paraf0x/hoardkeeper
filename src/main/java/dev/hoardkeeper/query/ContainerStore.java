@@ -175,6 +175,43 @@ public final class ContainerStore {
         byDimension.clear();
     }
 
+    /** An entry together with the dimension it lives in. */
+    public record Stored(String dimension, Entry entry) {
+    }
+
+    /** Every remembered container once (a double chest is one), in no particular order. */
+    public List<Stored> snapshot() {
+        List<Stored> out = new ArrayList<>();
+        for (Map.Entry<String, Map<Long, Entry>> dim : byDimension.entrySet()) {
+            Set<Entry> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+            for (Entry e : dim.getValue().values()) {
+                if (seen.add(e)) {
+                    out.add(new Stored(dim.getKey(), e));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Files an entry read back from disk. Unlike {@link #put} it tells no listener (a consumer asks
+     * after joining) and it never replaces an entry at the same position that is at least as new.
+     */
+    public void restore(String dimension, Entry entry) {
+        if (dimension == null || entry == null) {
+            return;
+        }
+        Map<Long, Entry> map = byDimension.computeIfAbsent(dimension, d -> new ConcurrentHashMap<>());
+        Entry existing = map.get(key(entry.x, entry.y, entry.z));
+        if (existing != null && existing.scannedAtMillis() >= entry.scannedAtMillis()) {
+            return;
+        }
+        map.put(key(entry.x, entry.y, entry.z), entry);
+        if (entry.secondary != null) {
+            map.put(key(entry.secondary[0], entry.secondary[1], entry.secondary[2]), entry);
+        }
+    }
+
     private static long dist2(Entry e, int cx, int cy, int cz) {
         long dx = e.x - cx;
         long dy = e.y - cy;

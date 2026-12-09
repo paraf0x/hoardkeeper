@@ -102,6 +102,18 @@ Where the scanner may act, only containers a scan already knows are updated (a l
 out of your storage). Where it may not, every container you open is recorded — that is how search
 and tooltips work on such a server at all.
 
+## The container cache survives a relog
+
+The cache behind search, the peek card and `HoardQuery` is written to
+`<game dir>/hoardkeeper/<server>/containers/<realm>.json`, a few seconds after a change and again
+when you disconnect or quit. It holds position, kind, item counts and the time each container was
+last seen, for every dimension of that realm. At the next join it is loaded before the first tick;
+a container whose block is gone drops out as soon as its chunk loads, and opening a container updates
+its counts. Entries older than 30 days are dropped, and a file keeps at most 20 000 containers. A file
+that cannot be read is renamed to `.bad` and the cache starts empty. Set `persistContainerCache` to
+`false` in `config/hoardkeeper.json` to turn it off; `containerCacheMaxAgeDays` and
+`containerCacheMaxEntries` change the limits.
+
 ## Where things are
 
 | | |
@@ -153,6 +165,7 @@ virtual display on every push; locally:
 | `search`, `search-key` | the right containers light up — by command and by key |
 | `retry`, `resume` | failed containers come back; a relog mid-scan finishes the same scan |
 | `passive`, `measured` | containers opened by hand reach the map; a corner rescan costs nothing |
+| `persist` | the container cache answers `HoardQuery` after a relog; a chest broken while away drops out |
 | `peek`, `nudge` | the crouch card and the rescan reminder |
 | `allow` | an unlisted server refuses to scan and still records what you open |
 | `deposit` | the right stacks go into the right containers, nothing else moves |

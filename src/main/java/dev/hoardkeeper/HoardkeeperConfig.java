@@ -239,6 +239,17 @@ public class HoardkeeperConfig {
     public int passiveMaxRows = 20000;
 
     /**
+     * Keep the container cache behind {@code HoardQuery}, the search and the peek card in a file per
+     * realm, so it survives a relog and a restart. Holds only what the cache already holds, so it
+     * follows {@link #passiveObserve}. Off: nothing is read or written and an existing file stays.
+     */
+    public boolean persistContainerCache = true;
+    /** Cached containers not seen for this many days are dropped when the file is read or written. */
+    public int containerCacheMaxAgeDays = 30;
+    /** Containers one realm's file keeps, newest first; about 300 bytes each. */
+    public int containerCacheMaxEntries = 20000;
+
+    /**
      * The singleplayer deposit's sounds: a click when a sneak-right-click is taken, a bundle insert at
      * each container that takes something, the bundle's refusal when a clicked one takes nothing, and
      * a soft level-up once everything lit is put away. See {@code deposit.DepositSounds}.
@@ -323,6 +334,8 @@ public class HoardkeeperConfig {
         // compaction would start throwing away containers the search still needs. The ceiling only
         // stops a hand-edited absurdity from turning the cap off in all but name.
         passiveMaxRows = clamp("passiveMaxRows", passiveMaxRows, 100, 1_000_000);
+        containerCacheMaxAgeDays = clamp("containerCacheMaxAgeDays", containerCacheMaxAgeDays, 1, 3650);
+        containerCacheMaxEntries = clamp("containerCacheMaxEntries", containerCacheMaxEntries, 100, 200_000);
 
         // 0 is legal and deliberate — the self-test harness measures with it — but it is the floor.
         minTicksBetweenOpens = clamp("minTicksBetweenOpens", minTicksBetweenOpens, 0, 200);

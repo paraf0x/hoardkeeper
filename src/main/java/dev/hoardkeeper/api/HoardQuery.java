@@ -16,8 +16,11 @@ import java.util.function.Consumer;
  * is loaded; entries in unloaded chunks are returned as last seen, so check
  * {@link HoardContainer#scannedAtMillis()} if age matters.
  *
- * <p>Sources: containers opened by hand in this session, and the persisted measured map of the
- * current dimension. The cache is cleared on disconnect.
+ * <p>Sources: containers opened by hand, the persisted measured map of the current dimension, and the
+ * container cache file of the realm (since Hoardkeeper 1.2.0). The file is read when a world is joined,
+ * before the first tick, so a query right after the join already answers for every dimension of that
+ * realm. The in-memory cache is cleared on disconnect and written to the file first.
+ * Entries restored from the file tell no change listener; query after joining.
  */
 public final class HoardQuery {
 
@@ -30,7 +33,7 @@ public final class HoardQuery {
     /**
      * Containers within {@code radius} blocks (straight-line distance) of {@code center}, nearest
      * first. Empty when nothing is cached, there is no world, or {@code dimension} is not the
-     * current one and nothing was seen there this session.
+     * current one and nothing was seen there, this session or earlier.
      *
      * @param dimension a dimension id such as {@code minecraft:overworld}
      */
@@ -60,7 +63,7 @@ public final class HoardQuery {
      * Registers {@code listener}, called when a cached container is new, its contents or kind change, or it
      * is dropped (broken block, or a chunk check that found no container). Called on the thread that made
      * the change, in practice the client thread; keep it short. An exception in a listener is swallowed.
-     * Nothing fires for the clear on disconnect.
+     * Nothing fires for the clear on disconnect or for entries restored from the file.
      */
     public static void addChangeListener(Consumer<HoardChange> listener) {
         LiveContainers.get().addChangeListener(listener);

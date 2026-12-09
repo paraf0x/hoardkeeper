@@ -7,6 +7,7 @@ import dev.hoardkeeper.hud.ScanHudRenderer;
 import dev.hoardkeeper.index.StorageIndexCache;
 import dev.hoardkeeper.observe.PassiveObserver;
 import dev.hoardkeeper.peek.PeekRenderer;
+import dev.hoardkeeper.query.LiveContainers;
 import dev.hoardkeeper.realm.RealmKey;
 import dev.hoardkeeper.render.ScanGizmos;
 import dev.hoardkeeper.scan.ScanController;
@@ -17,6 +18,7 @@ import dev.hoardkeeper.tooltip.StorageTooltip;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
@@ -105,6 +107,8 @@ public class HoardkeeperMod implements ClientModInitializer {
         // collector scope that actually gets submitted for the frame.
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             ScanController.get().onClientTick(client);
+            // Binds the container cache to this realm's file and loads it; a compare when settled.
+            LiveContainers.get().tick(client);
             ScanGizmos.emit(client);
             // The measured-map cache's staleness check runs before the search's own tick, so a
             // search started this same tick sees a freshly rechecked index rather than last tick's.
@@ -154,8 +158,14 @@ public class HoardkeeperMod implements ClientModInitializer {
         // Offer to continue an interrupted scan — an offer only, never an automatic resume: packets
         // must not start flying the moment somebody logs in. Deferred by one tick via execute() so
         // the level and player are certainly in place when the offer looks for a matching session.
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) ->
-                client.execute(ScanController.get()::offerResume));
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            // The cache is loaded before the first tick, so a query right after the join answers.
+            LiveContainers.get().tick(client);
+            client.execute(ScanController.get()::offerResume);
+        });
+
+        // The last chance to write the container cache when the game closes from a world.
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> LiveContainers.get().shutdown());
 
         // Flushes containers.jsonl and session.json and marks the snapshot INTERRUPTED. A relog
         // mid-scan must not lose the last containers, and the snapshot it leaves behind is exactly
