@@ -134,6 +134,15 @@ Other mods can hook into Hoardkeeper through the `hoardkeeper:addon` entrypoint
 (`dev.hoardkeeper.api.Addon`): they get told when a scan ends, may add subcommands under `/hoard`
 and may keep a finished scan on disk until they are done with it.
 
+Two classes are for any mod, add-on or not, from the client thread:
+
+- `HoardQuery` reads the container cache: what is in the containers near a point or inside a box.
+- `HoardScan` (since 1.3.0) runs the scanner over one box, for example a construction site: same
+  pace, same reach and the same `/hoard allow` rule as `/hoard start`, so the player still walks
+  past each container. Each container read lands in the cache at once. It reports progress and
+  each container's state (read, not read yet, failed) and calls back once when the scan ends. It
+  never replaces a scan the player started, and `/hoard stop` stops it.
+
 ## Installing
 
 Client-side, **Minecraft 26.3**, Fabric Loader **0.19.5** or newer, **Fabric API**. Drop the jar
@@ -168,6 +177,7 @@ virtual display on every push; locally:
 | `persist` | the container cache answers `HoardQuery` after a relog; a chest broken while away drops out |
 | `peek`, `nudge` | the crouch card and the rescan reminder |
 | `allow` | an unlisted server refuses to scan and still records what you open |
+| `box-scan` | `HoardScan`: only the containers inside the box are opened, each answers `HoardQuery` while the scan runs, stop and refusals |
 | `deposit` | the right stacks go into the right containers, nothing else moves |
 
 ## License

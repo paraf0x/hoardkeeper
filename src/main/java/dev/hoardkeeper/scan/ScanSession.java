@@ -57,6 +57,19 @@ public final class ScanSession {
      */
     public String purpose = PURPOSE_STORAGE;
 
+    /**
+     * The box an add-on limited this scan to through {@link dev.hoardkeeper.api.HoardScan}, or
+     * {@code null} for an area scan. When set, discovery walks the box's chunks and registers only
+     * containers inside it; {@link #area} is then the chunk square around it, kept for the readers
+     * that expect one.
+     */
+    public ScanBox box;
+    /**
+     * The add-on that started this scan shows its own progress, outlines and summary, so the core
+     * stays silent: no chat lines, no action bar, no gizmos, no HUD panel.
+     */
+    public boolean quiet;
+
     public int chunksInRadius;
     public int chunksLoaded;
     public long startedNanos;
@@ -94,6 +107,7 @@ public final class ScanSession {
         snapshot.chunkRadius = area.chunkRadius();
         snapshot.state = state;
         snapshot.purpose = purpose;
+        snapshot.box = box == null ? null : box.toArray();
 
         SessionSnapshot.Stats stats = new SessionSnapshot.Stats();
         stats.known = candidates.size();

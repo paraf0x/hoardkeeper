@@ -61,6 +61,9 @@ public final class ScanGizmos {
         if (session == null || player == null || mc.level == null) {
             return;
         }
+        if (session.quiet) {
+            return;   // the add-on that started this scan draws its own outlines
+        }
 
         Vec3 eye = player.getEyePosition();
         if (config.chunkFrames) {

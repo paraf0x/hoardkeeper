@@ -210,4 +210,19 @@ class ContainerStoreTest {
         assertEquals(1, s.nearValidated(OW, 124, -60, 5, 16, away).size());
         assertEquals(1, s.snapshot().size());
     }
+
+    @Test
+    void inFindsADoubleChestByEitherHalf() {
+        // A box scan reads a double chest whose east half is in the box; the box's stock must then
+        // count it too, or the scan reads a chest nobody's query ever sees.
+        ContainerStore s = new ContainerStore();
+        ScannedContainer pair = row(1, 60, 0, "double_chest", null, item("minecraft:stone", 9));
+        pair.secondaryPos = new int[]{2, 60, 0};
+        s.put(OW, pair, 1);
+
+        List<ContainerStore.Entry> hit = s.in(OW, 2, 59, -2, 3, 61, 2, null);
+        assertEquals(1, hit.size());
+        assertEquals(1, hit.get(0).x());
+        assertEquals(0, s.in(OW, 3, 59, -2, 4, 61, 2, null).size());
+    }
 }

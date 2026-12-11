@@ -46,6 +46,9 @@ public final class ContainerDiscovery {
      * number of candidates known to the session afterwards (not just newly found ones).
      */
     public int sweep(ClientLevel level, ScanSession session) {
+        if (session.box != null) {
+            return sweepBox(level, session, session.box);
+        }
         ScanArea area = session.area;
         int chunkRadius = area.sweepChunkRadius();
         int cx0 = area.originChunkX();
@@ -71,11 +74,38 @@ public final class ContainerDiscovery {
     }
 
     /**
+     * {@link #sweep} for a box scan: walks exactly the chunks the box touches, so "every chunk
+     * loaded" means the box's chunks and a long, thin site is not waiting on chunks beside it.
+     */
+    private int sweepBox(ClientLevel level, ScanSession session, ScanBox box) {
+        int inBox = 0;
+        int loaded = 0;
+        for (int cx = box.minChunkX(); cx <= box.maxChunkX(); cx++) {
+            for (int cz = box.minChunkZ(); cz <= box.maxChunkZ(); cz++) {
+                inBox++;
+                LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+                if (chunk == null) {
+                    continue;
+                }
+                loaded++;
+                scanChunk(level, chunk, session);
+            }
+        }
+        session.chunksInRadius = inBox;
+        session.chunksLoaded = loaded;
+        return session.candidates.size();
+    }
+
+    /**
      * Discovers containers within a single already-loaded chunk. Called both from {@link #sweep}
      * and directly from {@code ClientChunkEvents.CHUNK_LOAD} so a chunk that loads mid-scan is
      * picked up without waiting for the next periodic sweep.
      */
     public void scanChunk(ClientLevel level, LevelChunk chunk, ScanSession session) {
+        if (session.box != null) {
+            scanChunkInBox(level, chunk, session, session.box);
+            return;
+        }
         ScanArea area = session.area;
 
         // This runs from CHUNK_LOAD as well as from sweep(), i.e. for chunks nobody checked against
@@ -107,6 +137,36 @@ public final class ContainerDiscovery {
             }
 
             registerContainer(level, pos, session);
+        }
+    }
+
+    /**
+     * {@link #scanChunk} for a box scan. Height counts here, and a double chest is kept when either
+     * half is in the box: the half outside is the same inventory, and leaving the pair out would
+     * leave the box's half unread.
+     */
+    private void scanChunkInBox(ClientLevel level, LevelChunk chunk, ScanSession session, ScanBox box) {
+        if (!box.coversChunk(chunk.getPos().x(), chunk.getPos().z())) {
+            return;
+        }
+        for (BlockPos pos : chunk.getBlockEntities().keySet()) {
+            if (session.byPackedPos.containsKey(pos.asLong())) {
+                continue;
+            }
+            // Cheap reject first: one block beyond any face cannot be half of a chest inside.
+            if (pos.getX() < box.minX() - 1 || pos.getX() > box.maxX() + 1
+                    || pos.getY() < box.minY() || pos.getY() > box.maxY()
+                    || pos.getZ() < box.minZ() - 1 || pos.getZ() > box.maxZ() + 1) {
+                continue;
+            }
+            if (kindOf(level.getBlockState(pos)) == null) {
+                continue;
+            }
+            ContainerCandidate candidate = candidateAt(level, pos);
+            if (candidate == null || !box.covers(candidate.pos, candidate.secondaryPos)) {
+                continue;
+            }
+            register(session, candidate);
         }
     }
 
@@ -171,7 +231,11 @@ public final class ContainerDiscovery {
             LOGGER.debug("deferring unpaired double chest half at {} — partner chunk not loaded", pos);
             return;
         }
+        register(session, candidate);
+    }
 
+    /** The bookkeeping half of {@link #registerContainer}, for a candidate already classified. */
+    private static void register(ScanSession session, ContainerCandidate candidate) {
         long packedPos = BlockPos.asLong(candidate.pos[0], candidate.pos[1], candidate.pos[2]);
         if (candidate.secondaryPos == null) {
             session.candidates.add(candidate);

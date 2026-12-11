@@ -15,6 +15,7 @@ import dev.hoardkeeper.measured.StorageClusters;
 import dev.hoardkeeper.model.ScanReport;
 import dev.hoardkeeper.model.ScannedContainer;
 import dev.hoardkeeper.model.SessionSnapshot;
+import dev.hoardkeeper.query.LiveContainers;
 import dev.hoardkeeper.realm.RealmKey;
 import dev.hoardkeeper.search.SearchService;
 import dev.hoardkeeper.chat.ActionBarOwner;
@@ -270,7 +271,72 @@ public final class ScanController {
             ScanChat.info(ScanText.scanNotAllowedText(serverAddress(mc)));
             return;
         }
+        BlockPos origin = player.blockPosition();
+        begin(mc, request.at(origin.getX(), origin.getZ()), origin.getY(), null, purpose, false);
+    }
 
+    /** Told once when a box scan ends, however it ends. Client thread. */
+    @FunctionalInterface
+    public interface BoxScanListener {
+        /** {@code session} is the finished session; its candidates hold the final states. */
+        void ended(BoxScanRules.End end, ScanSession session);
+    }
+
+    /**
+     * The box scan's listener, or {@code null}. Cleared the moment it is called, so a scan ends
+     * once: {@link #stop} tells it, and {@link #reset} tells it only when stop never ran.
+     */
+    private BoxScanListener boxListener;
+
+    /**
+     * Starts a scan of the containers inside {@code box} for an add-on — the seam behind
+     * {@link dev.hoardkeeper.api.HoardScan}. Same walk as {@code /hoard start}: same rate limits,
+     * same reach, same {@link #mayActHere}; only discovery is limited to the box.
+     *
+     * <p>Never replaces a running scan: that one is the player's, and it answers {@code BUSY}.
+     * Writes nothing to chat on a refusal; the caller says why in its own words.
+     */
+    public BoxScanRules.Start startBox(Minecraft mc, String dimension, ScanBox box, String purpose, boolean quiet,
+                                       BoxScanListener listener) {
+        boolean world = mc != null && mc.player != null && mc.level != null;
+        boolean sameDimension = world && dimension != null
+                && dimension.equals(mc.level.dimension().identifier().toString());
+        BoxScanRules.Start verdict = BoxScanRules.check(world, sameDimension, world && mayActHere(mc), running, box);
+        if (verdict != BoxScanRules.Start.STARTED) {
+            HoardkeeperMod.LOGGER.info("Box scan not started: {} ({})", verdict, box == null ? "no box" : box.describe());
+            return verdict;
+        }
+        begin(mc, box.coveringArea(), mc.player.blockPosition().getY(), box,
+                purpose == null || purpose.isBlank() ? "box" : purpose, quiet);
+        // After begin(): its reset() tells the listener of whatever was loaded before.
+        this.boxListener = listener;
+        return verdict;
+    }
+
+    /** Stops the running scan if it is a box scan; {@code false} when there is none to stop. */
+    public boolean stopBox(Minecraft mc, String reason) {
+        if (!running || session == null || session.box == null) {
+            return false;
+        }
+        stop(mc, reason);
+        return true;
+    }
+
+    private void fireBoxEnd(BoxScanRules.End end) {
+        BoxScanListener listener = boxListener;
+        boxListener = null;
+        if (listener == null || session == null) {
+            return;
+        }
+        try {
+            listener.ended(end, session);
+        } catch (RuntimeException e) {
+            HoardkeeperMod.LOGGER.warn("A box scan listener failed", e);
+        }
+    }
+
+    private void begin(Minecraft mc, ScanArea area, int originY, ScanBox box, String purpose, boolean quiet) {
+        ClientLevel level = mc.level;
         reset();
 
         this.config = HoardkeeperMod.config();
@@ -286,12 +352,14 @@ public final class ScanController {
         String realm = RealmKey.get().current();
         String dimension = level.dimension().identifier().toString();
         String sessionId = ZonedDateTime.now(ZoneOffset.UTC).format(SESSION_STAMP);
-        BlockPos origin = player.blockPosition();
+        // The area's own origin, not the player's: ScanArea.fromSnapshot rebuilds the area from it.
+        // For an area scan the two are the same block column.
+        int[] origin = {area.originX(), originY, area.originZ()};
 
-        ScanArea area = request.at(origin.getX(), origin.getZ());
-        this.session = new ScanSession(sessionId, server, dimension,
-                new int[]{origin.getX(), origin.getY(), origin.getZ()}, area, realm);
+        this.session = new ScanSession(sessionId, server, dimension, origin, area, realm);
         this.session.purpose = purpose;
+        this.session.box = box;
+        this.session.quiet = quiet;
         this.session.startedNanos = System.nanoTime();
         this.idle = new IdleCountdown(config.autoFinishSeconds * 1000L);
         this.idle.reset(System.currentTimeMillis());
@@ -309,9 +377,12 @@ public final class ScanController {
         this.lastSweepTick = tick;
         saveState("RUNNING");
 
-        HoardkeeperMod.LOGGER.info("Scan started: area={} origin={} dim={} candidates={} dir={}",
-                area.describe(), origin, dimension, found, sessionDir);
-        ScanChat.started(area.describe(), found);
+        String where = box != null ? box.describe() : area.describe();
+        HoardkeeperMod.LOGGER.info("Scan started: area={} origin={} dim={} purpose={} candidates={} dir={}",
+                where, java.util.Arrays.toString(origin), dimension, purpose, found, sessionDir);
+        if (!quiet) {
+            ScanChat.started(where, found);
+        }
     }
 
     /**
@@ -347,10 +418,13 @@ public final class ScanController {
 
         HoardkeeperMod.LOGGER.info("Scan stopped ({}): scanned={} failed={} pending={} durationMs={} failures={}",
                 reason, scanned, failed, pending, millis, byReason);
-        ScanChat.summary(reason, scanned, failed, pending, millis, perSecond, byReason, sessionDir);
+        if (!session.quiet) {
+            ScanChat.summary(reason, scanned, failed, pending, millis, perSecond, byReason, sessionDir);
+        }
         // The session is still in hand here, which is the only place an add-on can still read it —
         // an upload add-on's site check takes its last measurement now.
         Addons.onScanStopped(mc, session);
+        fireBoxEnd(BoxScanRules.endOf(reason));
 
         // Spec §6: the map is the search's source of truth, so it must be right the moment the
         // scan ends — not when the upload happens, which may be minutes later or never. Reads the
@@ -365,6 +439,8 @@ public final class ScanController {
      * call twice. Does not reset {@link #tick} — see that field.
      */
     public void reset() {
+        // A box scan dropped without stop(): disconnect, realm change, or another scan starting.
+        fireBoxEnd(BoxScanRules.End.INTERRUPTED);
         running = false;
         clearRequest();
         closeStores();
@@ -1090,7 +1166,7 @@ public final class ScanController {
         if (!idle.expired()) {
             // Held back for the first seconds of quiet so the bar does not flash between containers
             // at the normal five-a-second pace. When it does appear, its appearance is the message.
-            if (config.actionBarProgress && idle.elapsedMillis() >= AUTO_FINISH_BAR_DELAY_MILLIS
+            if (config.actionBarProgress && !session.quiet && idle.elapsedMillis() >= AUTO_FINISH_BAR_DELAY_MILLIS
                     && mayWriteBar(ActionBarOwner.Writer.AUTO_FINISH, true)) {
                 ScanChat.autoFinishBar(idle.fraction(), idle.remainingSeconds());
             }
@@ -1111,8 +1187,11 @@ public final class ScanController {
         int chunks = session.chunksInRadius;
         // Captured before stop(), which lets go of the session.
         String purpose = session.purpose;
+        boolean quiet = session.quiet;
         stop(mc, complete ? "complete" : "auto-finish");
-        if (complete) {
+        if (quiet) {
+            // The add-on that asked for this scan says how it ended.
+        } else if (complete) {
             ScanChat.autoFinishedComplete(scanned, chunks);
         } else {
             ScanChat.autoFinished(config.autoFinishSeconds);
@@ -1250,6 +1329,10 @@ public final class ScanController {
         if (writer != null) {
             writer.append(scanned);
         }
+        // Straight into the container cache, so HoardQuery answers for this container now rather
+        // than after the scan is projected onto the measured map. A box scan is never projected;
+        // without this its containers would reach no query at all.
+        LiveContainers.get().record(scanned, session.dimension);
         // Record both halves the moment the row is written, so the very next sweep's reconcile can
         // see it. This is the whole of the live path's duplicate defence — see applyAlreadyWritten.
         alreadyWritten.add(candidate.pos, candidate.secondaryPos);
@@ -1351,7 +1434,7 @@ public final class ScanController {
         HoardkeeperMod.LOGGER.info("Container {} failed: {} (attempt {}/{}, {} consecutive)",
                 ScanText.describe(candidate), reason, candidate.attempts, config.maxAttemptsPerContainer,
                 rateLimiter.consecutiveFailures());
-        ScanChat.failure(tick, config.chatOnFailure, candidate, reason);
+        ScanChat.failure(tick, config.chatOnFailure && !session.quiet, candidate, reason);
         saveState("RUNNING");
         announceIfAllResolved();
     }
@@ -1375,6 +1458,9 @@ public final class ScanController {
         int failed = count(ContainerStatus.FAILED);
         HoardkeeperMod.LOGGER.info("All {} known candidates resolved: scanned={} failed={}",
                 session.candidates.size(), scanned, failed);
+        if (session.quiet) {
+            return;
+        }
         ScanChat.allResolved(session.candidates.size(), scanned, failed, failureCounts());
     }
 
@@ -1613,9 +1699,11 @@ public final class ScanController {
      */
     private void progress(ContainerCandidate candidate, int slots) {
         int scanned = count(ContainerStatus.SCANNED);
-        ScanChat.progress(scanned, session.candidates.size(), candidate, slots,
-                config.actionBarProgress && mayWriteBar(ActionBarOwner.Writer.SCAN_PROGRESS, false),
-                config.chatPerContainer, config.chatEveryN);
+        if (!session.quiet) {
+            ScanChat.progress(scanned, session.candidates.size(), candidate, slots,
+                    config.actionBarProgress && mayWriteBar(ActionBarOwner.Writer.SCAN_PROGRESS, false),
+                    config.chatPerContainer, config.chatEveryN);
+        }
         HoardkeeperMod.LOGGER.debug("scanned {} ({} slots)", ScanText.describe(candidate), slots);
     }
 

@@ -29,12 +29,18 @@ public final class SessionPruning {
      */
     public static boolean prunable(SessionSnapshot snapshot, boolean projected, boolean claimed,
                                    boolean keepAll, String liveId, Instant cutoff) {
-        if (snapshot == null || keepAll || claimed || !projected) {
+        if (snapshot == null || keepAll || claimed) {
+            return false;
+        }
+        // A box scan (HoardScan) put every container it read into the container cache on the
+        // spot, is never projected and never resumed: once finished, nothing reads its directory.
+        boolean boxScan = snapshot.box != null;
+        if (!boxScan && !projected) {
             return false;
         }
         // A session that is not FINISHED was cut short and may still be resumed; a site scan (or
         // any purpose an add-on sets) is never on the map and is the add-on's business.
-        if (!"FINISHED".equals(snapshot.state) || !"storage".equals(snapshot.purpose)) {
+        if (!"FINISHED".equals(snapshot.state) || (!boxScan && !"storage".equals(snapshot.purpose))) {
             return false;
         }
         if (snapshot.sessionId != null && snapshot.sessionId.equals(liveId)) {

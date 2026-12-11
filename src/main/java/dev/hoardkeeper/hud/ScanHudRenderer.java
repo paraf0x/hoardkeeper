@@ -68,7 +68,7 @@ public final class ScanHudRenderer {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         ScanSession session = controller.session();
-        if (player == null || session == null || mc.level == null) {
+        if (player == null || session == null || mc.level == null || session.quiet) {
             forget();
             return;
         }

@@ -8,6 +8,7 @@ import dev.hoardkeeper.realm.RealmMatch;
 import dev.hoardkeeper.scan.ScanArea;
 import dev.hoardkeeper.scan.ScanController;
 import dev.hoardkeeper.store.ScanStorage;
+import dev.hoardkeeper.store.SessionLookup;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -107,7 +108,7 @@ public final class MeasuredMapProjector {
             return;
         }
         SessionSnapshot snapshot = ScanStorage.readSnapshot(sessionDir);
-        if (snapshot == null || !"storage".equals(snapshot.purpose)) {
+        if (!SessionLookup.projectable(snapshot)) {
             return;
         }
         String sessionId = snapshot.sessionId == null

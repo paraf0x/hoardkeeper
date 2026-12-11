@@ -51,6 +51,12 @@ public class SessionSnapshot {
      */
     public String purpose = "storage";
     /**
+     * The box an add-on limited this scan to ({@code minX, minY, minZ, maxX, maxY, maxZ}), or
+     * {@code null} for an area scan around the player — every snapshot before Hoardkeeper 1.3.0.
+     * A box scan is never offered for resume and its directory is pruned like a projected one.
+     */
+    public int[] box;
+    /**
      * When every container in this session reached the upload server, as ISO-8601 UTC — or {@code null} for
      * a session that has never been uploaded, which is what an absent field deserialises to and what
      * every snapshot written before schema 2 therefore means. Set only after the last batch of an

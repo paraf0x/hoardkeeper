@@ -23,6 +23,8 @@ that way — it is what makes the mod acceptable on servers that forbid automati
 **Where things are:** `src/main/java/dev/hoardkeeper/` — `scan/` (the walk: candidates, sessions,
 rate limits, `ServerList`, `PhantomMenu`), `capture/` (a container's contents → `model/ScannedItem`),
 `measured/` (the local map and its projection), `index/`, `search/`, `tooltip/`, `peek/`,
-`observe/` (containers opened by hand), `deposit/`, `chat/`, `command/`, `api/` (the add-on seam; `HoardQuery` is the read-only container query for other mods, fed by `query/`),
+`observe/` (containers opened by hand), `deposit/`, `chat/`, `command/`, `api/` (the add-on seam; `HoardQuery` is the read-only container query for other mods, fed by `query/`;
+`HoardScan` lets another mod scan one box through `ScanController.startBox`, with `scan/ScanBox` and
+`scan/BoxScanRules` as its pure rules),
 `LegacyMigration` (storage-scanner → Hoardkeeper, once) · `src/test/java` mirrors it ·
 `src/gametest` is the client gametest harness · `docs/RELEASING.md` (how a version ships).

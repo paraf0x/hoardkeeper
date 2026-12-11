@@ -78,4 +78,34 @@ class SessionPruningTest {
         assertFalse(SessionPruning.prunable(finished("a", null), true, false, false, null, CUTOFF));
         assertFalse(SessionPruning.prunable(null, true, false, false, null, CUTOFF));
     }
+
+    private static SessionSnapshot boxScan(String state, String updatedAt) {
+        SessionSnapshot s = finished("b", updatedAt);
+        s.state = state;
+        s.purpose = "site";
+        s.box = new int[]{0, 60, 0, 9, 70, 9};
+        return s;
+    }
+
+    @Test
+    void aFinishedBoxScanGoesOnceOldEnoughThoughTheMapNeverHoldsIt() {
+        // A box scan's rows went into the container cache as they were read; nothing reads its
+        // directory afterwards, and without this every site check left one behind for good.
+        assertTrue(SessionPruning.prunable(boxScan("FINISHED", "2026-09-30T10:00:00Z"),
+                false, false, false, null, CUTOFF));
+    }
+
+    @Test
+    void aBoxScanStaysWhileRecentClaimedLiveOrUnfinished() {
+        assertFalse(SessionPruning.prunable(boxScan("FINISHED", "2026-09-30T12:00:01Z"),
+                false, false, false, null, CUTOFF));
+        assertFalse(SessionPruning.prunable(boxScan("FINISHED", "2026-09-30T10:00:00Z"),
+                false, true, false, null, CUTOFF));
+        assertFalse(SessionPruning.prunable(boxScan("FINISHED", "2026-09-30T10:00:00Z"),
+                false, false, true, null, CUTOFF));
+        assertFalse(SessionPruning.prunable(boxScan("FINISHED", "2026-09-30T10:00:00Z"),
+                false, false, false, "b", CUTOFF));
+        assertFalse(SessionPruning.prunable(boxScan("RUNNING", "2026-09-30T10:00:00Z"),
+                false, false, false, null, CUTOFF));
+    }
 }

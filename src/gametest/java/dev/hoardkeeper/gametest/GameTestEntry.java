@@ -4,6 +4,7 @@ import dev.hoardkeeper.HoardkeeperMod;
 import dev.hoardkeeper.gametest.scenario.AllowScenario;
 import dev.hoardkeeper.gametest.scenario.AwayScenario;
 import dev.hoardkeeper.gametest.scenario.BootScenario;
+import dev.hoardkeeper.gametest.scenario.BoxScanScenario;
 import dev.hoardkeeper.gametest.scenario.DepositScenario;
 import dev.hoardkeeper.gametest.scenario.HarnessFailScenario;
 import dev.hoardkeeper.gametest.scenario.MeasuredScenario;
@@ -53,6 +54,7 @@ public final class GameTestEntry implements FabricClientGameTest {
             new AllowScenario(),
             new PersistScenario(),
             new AwayScenario(),
+            new BoxScanScenario(),
             // Last, while it is new: in a chained run a hang here costs no other scenario.
             new DepositScenario());
 

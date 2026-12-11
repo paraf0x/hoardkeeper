@@ -165,6 +165,16 @@ class SessionLookupTest {
     }
 
     @Test
+    void resumableRefusesABoxScan() {
+        // A box scan belongs to the add-on that started it, which is no longer listening after a
+        // relog. Resuming it from the join offer would read a site nobody asked about.
+        SessionSnapshot s = resumableCandidate();
+        s.box = new int[]{0, 60, 0, 9, 70, 9};
+
+        assertFalse(SessionLookup.resumable(DIMENSION, REALM, CUTOFF).test(s));
+    }
+
+    @Test
     void resumableRefusesAFinishedSession() {
         // A finished session is a closed record, already exported or on its way to being uploaded.
         // Offering to resume it would reopen containers.jsonl in append mode and let a second scan
@@ -256,5 +266,27 @@ class SessionLookupTest {
         // the per-dimension pass instead of crashing the export fallback with a NullPointerException.
         SessionSnapshot s = snapshot("FINISHED", null, null, null, null);
         assertFalse(SessionLookup.exportable("minecraft:overworld").test(s));
+    }
+
+    // =========================================================================
+    // projectable
+    // =========================================================================
+
+    @Test
+    void onlyAStorageAreaScanGoesOntoTheMeasuredMap() {
+        SessionSnapshot storage = resumableCandidate();
+        assertTrue(SessionLookup.projectable(storage));
+
+        SessionSnapshot site = resumableCandidate();
+        site.purpose = "site";
+        assertFalse(SessionLookup.projectable(site));
+
+        // A box scan covers a box, not the chunk square its area names; on the map it would claim
+        // the whole square as measured. Even when an add-on calls it "storage".
+        SessionSnapshot box = resumableCandidate();
+        box.box = new int[]{0, 60, 0, 9, 70, 9};
+        assertFalse(SessionLookup.projectable(box));
+
+        assertFalse(SessionLookup.projectable(null));
     }
 }

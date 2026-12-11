@@ -135,4 +135,17 @@ class ScanSessionTest {
                 "{\"sessionId\":\"s1\",\"state\":\"finished\"}", SessionSnapshot.class);
         assertEquals("storage", old.purpose);
     }
+
+    @Test
+    void anAreaScanWritesNoBox() {
+        assertNull(session().toSnapshot("RUNNING").box);
+    }
+
+    @Test
+    void aBoxScanWritesItsBox() {
+        ScanSession s = session();
+        s.box = new ScanBox(-3, 60, -2, 3, 62, 2);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{-3, 60, -2, 3, 62, 2},
+                s.toSnapshot("RUNNING").box);
+    }
 }

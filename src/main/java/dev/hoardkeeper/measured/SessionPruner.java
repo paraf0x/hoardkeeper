@@ -47,8 +47,9 @@ final class SessionPruner {
             return;
         }
         if (deleteDirectory(sessionDir)) {
-            HoardkeeperMod.LOGGER.info("Removed scan session {}: the measured map holds it",
-                    sessionDir.getFileName());
+            HoardkeeperMod.LOGGER.info("Removed scan session {}: {}", sessionDir.getFileName(),
+                    snapshot.box != null ? "a finished box scan, its containers are in the cache"
+                            : "the measured map holds it");
         }
     }
 

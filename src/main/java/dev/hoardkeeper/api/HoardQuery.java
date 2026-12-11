@@ -16,7 +16,8 @@ import java.util.function.Consumer;
  * is loaded; entries in unloaded chunks are returned as last seen, so check
  * {@link HoardContainer#scannedAtMillis()} if age matters.
  *
- * <p>Sources: containers opened by hand, the persisted measured map of the current dimension, and the
+ * <p>Sources: containers opened by hand, containers the scanner reads (as each is read, since
+ * Hoardkeeper 1.3.0), the persisted measured map of the current dimension, and the
  * container cache file of the realm (since Hoardkeeper 1.2.0). The file is read when a world is joined,
  * before the first tick, so a query right after the join already answers for every dimension of that
  * realm. The in-memory cache is cleared on disconnect and written to the file first.
@@ -42,8 +43,9 @@ public final class HoardQuery {
     }
 
     /**
-     * Containers whose block lies inside {@code box} (inclusive), ordered by x, y, z. Same sources and
-     * same dropping of vanished blocks as {@link #containersNear}.
+     * Containers with a block inside {@code box} (inclusive), ordered by x, y, z; a double chest is
+     * inside when either half is (since 1.3.0; before, only its {@code pos}). Same sources and same
+     * dropping of vanished blocks as {@link #containersNear}.
      */
     public static List<HoardContainer> containersIn(String dimension, net.minecraft.world.level.levelgen.structure.BoundingBox box) {
         return LiveContainers.get().containersIn(dimension, box);

@@ -68,6 +68,7 @@ public final class SessionLookup {
         // has a minecraft:overworld and one shared address, so the dimension decides nothing. See
         // RealmMatch for why an unknown realm on either side still matches.
         return snapshot -> !"FINISHED".equals(snapshot.state)
+                && snapshot.box == null
                 && dimension.equals(snapshot.dimension)
                 && RealmMatch.resumable(realm, snapshot.realm)
                 && snapshot.stats != null && snapshot.stats.pending > 0
@@ -77,5 +78,14 @@ public final class SessionLookup {
     /** The filter {@code export} falls back to when nothing is in memory. */
     public static Predicate<SessionSnapshot> exportable(String dimension) {
         return snapshot -> dimension.equals(snapshot.dimension);
+    }
+
+    /**
+     * Whether a finished session goes onto the measured map: a storage scan around the player. A box
+     * scan never does, whatever its purpose: its area is the chunk square around the box, and the map
+     * would record that whole square as measured.
+     */
+    public static boolean projectable(SessionSnapshot snapshot) {
+        return snapshot != null && snapshot.box == null && "storage".equals(snapshot.purpose);
     }
 }

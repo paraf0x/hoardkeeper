@@ -109,7 +109,11 @@ public final class ContainerStore {
         }
     }
 
-    /** Containers whose block lies in the inclusive box, ordered by position. */
+    /**
+     * Containers with a block in the inclusive box, ordered by position. A double chest is in the
+     * box when either half is: a box scan reads it through the half inside, so the box's query has
+     * to count it too.
+     */
     public List<Entry> in(String dimension, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, BlockCheck check) {
         Map<Long, Entry> map = byDimension.get(dimension);
         if (map == null) {
@@ -118,7 +122,13 @@ public final class ContainerStore {
         Set<Entry> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
         List<Entry> hits = new ArrayList<>();
         for (Entry e : map.values()) {
-            if (!seen.add(e) || e.x < minX || e.x > maxX || e.y < minY || e.y > maxY || e.z < minZ || e.z > maxZ) {
+            if (!seen.add(e)) {
+                continue;
+            }
+            boolean primary = inBox(e.x, e.y, e.z, minX, minY, minZ, maxX, maxY, maxZ);
+            boolean secondary = e.secondary != null
+                    && inBox(e.secondary[0], e.secondary[1], e.secondary[2], minX, minY, minZ, maxX, maxY, maxZ);
+            if (!primary && !secondary) {
                 continue;
             }
             if (check != null && check.at(e.x, e.y, e.z) == Block.GONE) {
@@ -129,6 +139,10 @@ public final class ContainerStore {
         }
         hits.sort(Comparator.comparingInt(Entry::x).thenComparingInt(Entry::y).thenComparingInt(Entry::z));
         return List.copyOf(hits);
+    }
+
+    private static boolean inBox(int x, int y, int z, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        return x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ;
     }
 
     /** Containers within {@code radius} blocks (Euclidean) of the centre, nearest first. */
