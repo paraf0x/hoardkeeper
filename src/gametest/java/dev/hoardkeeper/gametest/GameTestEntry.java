@@ -2,6 +2,7 @@ package dev.hoardkeeper.gametest;
 
 import dev.hoardkeeper.HoardkeeperMod;
 import dev.hoardkeeper.gametest.scenario.AllowScenario;
+import dev.hoardkeeper.gametest.scenario.AwayScenario;
 import dev.hoardkeeper.gametest.scenario.BootScenario;
 import dev.hoardkeeper.gametest.scenario.DepositScenario;
 import dev.hoardkeeper.gametest.scenario.HarnessFailScenario;
@@ -51,6 +52,7 @@ public final class GameTestEntry implements FabricClientGameTest {
             new NudgeScenario(),
             new AllowScenario(),
             new PersistScenario(),
+            new AwayScenario(),
             // Last, while it is new: in a chained run a hang here costs no other scenario.
             new DepositScenario());
 

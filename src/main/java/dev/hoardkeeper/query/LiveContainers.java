@@ -16,6 +16,7 @@ import dev.hoardkeeper.scan.ContainerDiscovery;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -198,12 +199,14 @@ public final class LiveContainers {
             seed(mc, dimension);
         }
         return !here ? null : (x, y, z) -> {
-            BlockPos pos = new BlockPos(x, y, z);
-            if (!level.hasChunkAt(pos)) {
+            // Not level.hasChunkAt: ClientLevel.hasChunk answers true for every chunk, loaded or not,
+            // and an unloaded chunk reads as air. Asking the chunk cache is the real test.
+            boolean held = level.getChunkSource().getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false) != null;
+            if (!held) {
                 return ContainerStore.Block.UNKNOWN;
             }
-            ContainerCandidate c = new ContainerDiscovery(HoardkeeperMod.config()).candidateAt(level, pos);
-            return c == null ? ContainerStore.Block.GONE : ContainerStore.Block.CONTAINER;
+            ContainerCandidate c = new ContainerDiscovery(HoardkeeperMod.config()).candidateAt(level, new BlockPos(x, y, z));
+            return ContainerStore.verdict(true, c != null);
         };
     }
 

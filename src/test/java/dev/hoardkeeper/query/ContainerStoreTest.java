@@ -190,4 +190,24 @@ class ContainerStoreTest {
         s.put(OW, row(1, 64, 1, "chest", null, item("minecraft:dirt", 1)), 1);
         assertEquals(1, s.near(OW, 0, 64, 0, 10).size());
     }
+
+    @Test
+    void onlyAChunkTheClientHoldsCanSayAContainerIsGone() {
+        // A chunk the client does not hold reads as air; that must never forget a container.
+        assertEquals(ContainerStore.Block.UNKNOWN, ContainerStore.verdict(false, false));
+        assertEquals(ContainerStore.Block.UNKNOWN, ContainerStore.verdict(false, true));
+        assertEquals(ContainerStore.Block.GONE, ContainerStore.verdict(true, false));
+        assertEquals(ContainerStore.Block.CONTAINER, ContainerStore.verdict(true, true));
+    }
+
+    @Test
+    void inKeepsEntriesWhoseChunkIsNotHeld() {
+        ContainerStore s = new ContainerStore();
+        s.put(OW, row(124, -60, 5, "chest", null, item("minecraft:oak_planks", 100)), 1);
+        // The player is 3000 blocks away: the chunk is gone from the client, the block reads as air.
+        ContainerStore.BlockCheck away = (x, y, z) -> ContainerStore.verdict(false, false);
+        assertEquals(1, s.in(OW, 112, -64, 0, 130, -50, 20, away).size());
+        assertEquals(1, s.nearValidated(OW, 124, -60, 5, 16, away).size());
+        assertEquals(1, s.snapshot().size());
+    }
 }

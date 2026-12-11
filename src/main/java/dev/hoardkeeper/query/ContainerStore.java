@@ -31,6 +31,18 @@ public final class ContainerStore {
         Block at(int x, int y, int z);
     }
 
+    /**
+     * The world check's answer for a remembered container. Only a chunk the client holds in full can
+     * say the container is gone: a chunk it does not hold reads as air, and forgetting on that would
+     * wipe every container the player walked away from.
+     */
+    public static Block verdict(boolean chunkHeld, boolean containerThere) {
+        if (!chunkHeld) {
+            return Block.UNKNOWN;
+        }
+        return containerThere ? Block.CONTAINER : Block.GONE;
+    }
+
     /** One remembered container. {@code items} counts nested shulker contents and is read-only. */
     public record Entry(int x, int y, int z, int[] secondary, String kind, Map<String, Long> items,
                         long scannedAtMillis) {
